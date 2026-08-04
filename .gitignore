@@ -1,0 +1,13 @@
+site/
+.telemetry/
+node_modules/
+ingest/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Obsidian per-machine workspace cache (keep the rest of wiki/.obsidian/ tracked)
+wiki/.obsidian/workspace*.json
+
+# Session-local git worktrees
+.claude/worktrees/
