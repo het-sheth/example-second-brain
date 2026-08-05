@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import matter from 'gray-matter';
 import { collectRecords, cliEnrich } from '../scripts/stats.mjs';
 import { parseCheckProblems } from '../lib/stats.mjs';
+import { loadOkfConfig } from '../lib/config.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,12 +29,18 @@ test('collectRecords parity: concept count matches `check`, and the wiki is clea
   assert.equal(parseCheckProblems(combined), 0);        // wiki currently clean
 });
 
-test('collectRecords maps an absent frontmatter status to "stable" (v0.2 default)', () => {
-  // the shipped concept wiki/getting-started/what-is-this.md has no `status:` key —
-  // this exercises the real scripts/stats.mjs mapping end to end, not just the lib default.
-  const rec = collectRecords().find((r) => r.key === 'getting-started/what-is-this');
-  assert.ok(rec, 'expected the shipped getting-started/what-is-this concept to be collected');
-  assert.equal(rec.status, 'stable');
+test('collectRecords maps frontmatter status end-to-end per the configured default', () => {
+  // Exercises the real scripts/stats.mjs mapping against whatever wiki and okf config THIS
+  // repo has (so the test also holds in downstream forks): a page with a `status:` key keeps
+  // its value; a page without one takes the configured default (undefined when there is none).
+  const cfg = loadOkfConfig(ROOT);
+  const recs = collectRecords();
+  assert.ok(recs.length > 0, 'expected at least one collected concept');
+  for (const r of recs.slice(0, 25)) {
+    const { data } = matter(readFileSync(join(ROOT, r.repoRel), 'utf8'));
+    const expected = 'status' in data ? data.status : cfg.statusDefault ?? undefined;
+    assert.equal(r.status, expected, r.key);
+  }
 });
 
 test('stats refuses to report health when the checker path does not exist', () => {

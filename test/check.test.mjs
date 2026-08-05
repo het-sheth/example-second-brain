@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, cpSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, cpSync, writeFileSync, rmSync, mkdirSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,12 +29,24 @@ test('localMdLinksIn handles parentheses in the destination', () => {
 
 // --- e2e helpers ------------------------------------------------------------
 
+// A sandbox is SYNTHETIC on purpose: e2e tests must not depend on the repo's real wiki or its
+// okf config, or they stop passing in every downstream fork (whose content and config differ).
+// Tests exercise DEFAULT behavior unless they opt into a config via setOkf().
 function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'okf-'));
-  for (const p of ['check.mjs', 'lib', 'wiki', 'package.json']) {
+  for (const p of ['check.mjs', 'lib']) {
     cpSync(join(ROOT, p), join(dir, p), { recursive: true });
   }
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  delete pkg.okf;
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2));
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
+  mkdirSync(join(dir, 'wiki/getting-started'), { recursive: true });
+  writeFileSync(join(dir, 'wiki/getting-started/hello.md'),
+    '---\ntype: concept\ntitle: Hello\ndescription: d\n---\n\nSee [[anchor]].\n');
+  writeFileSync(join(dir, 'wiki/getting-started/anchor.md'),
+    '---\ntype: concept\ntitle: Anchor\ndescription: d\n---\n\nbody\n');
+  writeFileSync(join(dir, 'wiki/getting-started/index.md'), '# Getting started\n');
   return dir;
 }
 const run = (dir) => spawnSync('node', ['check.mjs'], { cwd: dir, encoding: 'utf8' });
@@ -49,12 +61,18 @@ function writeConcept(dir, topicSlug, body) {
 
 // --- e2e: happy path --------------------------------------------------------
 
-test('check passes on the shipped example bundle', () => {
+test("check passes on this repo's own wiki (with its own okf config)", () => {
+  const r = run(ROOT); // in place, read-only — the repo's real content and real config
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /check ok: \d+ concepts, 0 problems/);
+});
+
+test('check passes on a minimal synthetic bundle under default config', () => {
   const dir = sandbox();
   const r = run(dir);
   clean(dir);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /check ok: \d+ concepts, 0 problems/);
+  assert.match(r.stdout, /check ok: 2 concepts, 0 problems/);
 });
 
 test('check exempts _templates/ and journal/ dirs (frontmatter + dangling wikilinks allowed)', () => {
@@ -136,6 +154,52 @@ test('check fails on a malformed wikilink (colon-bearing target — no federatio
   );
 });
 
+test('check fails on a full cross-wiki wikilink by default (allowCrossWikiLinks off)', () => {
+  expectCheckFails(
+    (dir) => writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:topic/slug]].'),
+    /malformed wikilink/
+  );
+});
+
+test('check tolerates [[peer:topic/slug]] when allowCrossWikiLinks is on', () => {
+  const dir = sandbox();
+  setOkf(dir, { allowCrossWikiLinks: true });
+  writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:topic/slug|Their page]].');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 0, `expected pass; stderr=${r.stderr}`);
+});
+
+test('check still rejects a bare-slug colon form even when allowCrossWikiLinks is on', () => {
+  const dir = sandbox();
+  setOkf(dir, { allowCrossWikiLinks: true });
+  writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:bareslug]].');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 1, `expected fail; stdout=${r.stdout}`);
+  assert.match(r.stderr, /peer and full topic\/slug required/);
+});
+
+// --- e2e: configurable reserved filenames ------------------------------------
+
+test('check exempts log.md when okf.reservedFiles adds it', () => {
+  const dir = sandbox();
+  // by default a frontmatter-free log.md is a concept missing `type` → fails
+  writeFileSync(join(dir, 'wiki/getting-started/log.md'), '# Log\n\n- started.\n');
+  const r1 = run(dir);
+  assert.equal(r1.status, 1, `expected default fail; stdout=${r1.stdout}`);
+  assert.match(r1.stderr, /missing required `type`/);
+  // with the key set, log.md is reserved: exempt from `type`, but must stay frontmatter-free
+  setOkf(dir, { reservedFiles: ['index.md', 'log.md'] });
+  const r2 = run(dir);
+  assert.equal(r2.status, 0, `expected pass; stderr=${r2.stderr}`);
+  writeFileSync(join(dir, 'wiki/getting-started/log.md'), '---\ntype: concept\n---\n\n# Log\n');
+  const r3 = run(dir);
+  clean(dir);
+  assert.equal(r3.status, 1, `expected frontmatter fail; stdout=${r3.stdout}`);
+  assert.match(r3.stderr, /must have no frontmatter/);
+});
+
 // --- e2e: frontmatter value + supersession violations, wired through check.mjs -------------
 // These are unit-tested in test/check-values.test.mjs and test/archival.test.mjs, but the
 // wiring from check.mjs into those helpers (topic/key computation, the supersededByMap it
@@ -183,6 +247,37 @@ test('check fails on a two-page superseded_by cycle', () => {
     writeFileSync(join(dir, 'wiki/getting-started/b.md'),
       '---\ntype: concept\ntitle: B\ndescription: d\nstatus: deprecated\nsuperseded_by: getting-started/a\n---\n\nSuperseded by [[getting-started/a]].\n');
   }, /cycle/);
+});
+
+// --- e2e: configurable status vocabulary (package.json okf key) --------------
+
+// Merge an `okf` key into the sandbox's package.json.
+function setOkf(dir, okf) {
+  const pkgPath = join(dir, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  writeFileSync(pkgPath, JSON.stringify({ ...pkg, okf }, null, 2));
+}
+
+test('check skips archival checks when the vocabulary has no deprecated state', () => {
+  const dir = sandbox();
+  setOkf(dir, { statusValues: ['stub', 'learning', 'researched', 'solid'] });
+  // a dangling superseded_by that WOULD fail under the stock vocabulary
+  writeFileSync(join(dir, 'wiki/getting-started/hello.md'),
+    '---\ntype: concept\ntitle: W\ndescription: d\nstatus: solid\nsuperseded_by: gardening/does-not-exist\n---\n\nbody\n');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 0, `expected pass (archival skipped); stderr=${r.stderr}`);
+});
+
+test('check still enforces archival when deprecated is in a custom vocabulary', () => {
+  const dir = sandbox();
+  setOkf(dir, { statusValues: ['stub', 'solid', 'deprecated'] });
+  writeFileSync(join(dir, 'wiki/getting-started/hello.md'),
+    '---\ntype: concept\ntitle: W\ndescription: d\nstatus: deprecated\nsuperseded_by: gardening/does-not-exist\n---\n\nbody\n');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 1, `expected fail; stdout=${r.stdout}`);
+  assert.match(r.stderr, /no such concept/);
 });
 
 // --- e2e: nested topic paths (schema is wiki/<topic>/<slug>.md, one level only) -------------

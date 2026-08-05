@@ -68,13 +68,62 @@ is headless, so any editor works and CI needs nothing installed.
 
 ## Scripts
 
-Three, and only three.
-
 | Command | What it does |
 |---|---|
 | `npm run check` | Validates every page against the OKF profile in `AGENTS.md` — frontmatter types, title/description values that parse as non-empty strings, resolvable links and wikilinks, well-formed and non-dangling `superseded_by`. Read-only; exits non-zero and names each problem. This is the gate to run before every commit. |
 | `npm test` | Runs the checker's own test suite with `node --test` — the pure helpers in `lib/` plus integration tests that run `check` and `stats` against the shipped content. |
 | `npm run stats` | Prints a structural health snapshot: maturity by lifecycle status, orphans and deadends, broken-link count, and growth from git history. Writes `.telemetry/metrics.json` (gitignored). `-- --snapshot` appends a history row; `-- --dashboard` writes a Markdown summary into `wiki/journal/`. |
+| `npm run viz` | Renders the wiki as an interactive link graph. Exports a link-normalized copy of the concept pages to `build/viz-bundle/` (see below), then invokes the Google OKF reference visualizer to write a self-contained `build/viz.html`. Everything runs locally; nothing leaves the machine. |
+| `npm run viz:export` | Just the export half of `viz`, for feeding the bundle to other OKF tooling. |
+
+### The graph view (`npm run viz`)
+
+The [knowledge-catalog](https://github.com/GoogleCloudPlatform/knowledge-catalog) repo ships a
+reference visualizer (`okf/src/reference_agent`) that renders an OKF bundle as an interactive
+Cytoscape graph — one node per concept, one edge per link. It only follows plain relative
+Markdown links, so `viz:export` first writes a derived copy of `wiki/` with wikilinks rewritten
+to relative links, repo-absolute `/wiki/...` links made relative, and cross-wiki links masked to
+their label text. The bundle and the HTML land under `build/` (gitignored); the journal and
+templates are never exported.
+
+```bash
+# one-time setup (needs Python >= 3.11)
+git clone https://github.com/GoogleCloudPlatform/knowledge-catalog ~/clones/knowledge-catalog
+cd ~/clones/knowledge-catalog/okf && python3 -m venv .venv && .venv/bin/pip install -e .
+
+# then, from this repo
+npm run viz          # -> build/viz.html; open it in any browser
+```
+
+If the tooling lives elsewhere, set `OKF_VIZ_PY` to a python that can `import reference_agent`.
+
+## Downstream configuration (`okf` in package.json)
+
+A fork whose conventions differ from this template's defaults can override them declaratively
+instead of patching the scripts. All keys are optional; omitting them all reproduces v1.0.0
+behavior exactly.
+
+```json
+"okf": {
+  "statusValues": ["draft", "stable", "deprecated"],
+  "statusDefault": "stable",
+  "reservedFiles": ["index.md"],
+  "allowCrossWikiLinks": false
+}
+```
+
+- **`statusValues`** — the lifecycle vocabulary `stats` tallies. A fork tracking personal
+  maturity might use `["stub", "learning", "researched", "solid"]`.
+- **`statusDefault`** — what an *absent* `status:` key means. Defaults to `"stable"` when the
+  vocabulary contains it (the v0.2 rule), otherwise `null`, which counts absent pages as
+  `unknown`. Archival checks (`superseded_by` well-formedness and cycle detection) run only
+  when the vocabulary contains `deprecated`; without that state there is no archival lifecycle
+  and the checks are skipped.
+- **`reservedFiles`** — filenames exempt from concept rules (frontmatter-free, unchecked).
+  Add `"log.md"` if your topics keep chronological logs.
+- **`allowCrossWikiLinks`** — tolerate `[[peer:topic/slug]]` wikilinks as *masked* links (the
+  label renders; nothing resolves) instead of failing them as malformed. For forks whose pages
+  also live in a federated multi-wiki setup; this repo alone never resolves them.
 
 ## Structure
 

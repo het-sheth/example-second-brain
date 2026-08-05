@@ -22,6 +22,20 @@ test('computeMaturity tallies status, defaulting absent to stable (v0.2 lifecycl
   assert.equal(m.byStatus.stable, 1);   // only truly absent (undefined) defaults to stable
 });
 
+test('computeMaturity honors a configured vocabulary with no silent default', () => {
+  // The downstream personal-maturity vocabulary: stub/learning/researched/solid, absent=unknown.
+  const opts = { statusValues: ['stub', 'learning', 'researched', 'solid'], statusDefault: null };
+  const r = [rec('t/a', { status: 'stub' }), rec('t/b', { status: 'solid' }),
+    rec('t/c', { status: 'stable' }), rec('t/d')];
+  const m = computeMaturity(r, opts);
+  assert.deepEqual(m.byStatus, { stub: 1, learning: 0, researched: 0, solid: 1, unknown: 2 });
+});
+
+test('computeMaturity honors a configured non-stable default for absent status', () => {
+  const m = computeMaturity([rec('t/d')], { statusValues: ['a', 'b'], statusDefault: 'a' });
+  assert.deepEqual(m.byStatus, { a: 1, b: 0, unknown: 0 });
+});
+
 test('computeConnectivity finds orphans, deadends, and density', () => {
   const r = [
     rec('t/a', { outLinks: ['t/b', 't/b', 't/missing'] }), // dupes collapse; missing ignored

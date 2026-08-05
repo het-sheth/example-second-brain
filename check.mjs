@@ -12,8 +12,10 @@ import {
   isLocalMd, resolveLinkTarget,
   scanWikilinks, frontmatterValueViolation, supersededByViolation,
 } from './lib/okf.mjs';
+import { loadOkfConfig } from './lib/config.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+const CONFIG = loadOkfConfig(ROOT);
 const WIKI_DIR = join(ROOT, 'wiki');
 const RAW_DIR = join(ROOT, 'raw');
 
@@ -57,7 +59,7 @@ function collect() {
     const base = basename(file);
     const raw = readFileSync(file, 'utf8');
     const repoRel = rootRel(file);
-    if (isReserved(base) || isReservedPath(repoRel)) { reserved.push({ file, repoRel, base, raw }); continue; }
+    if (isReserved(base, CONFIG.reservedFiles) || isReservedPath(repoRel)) { reserved.push({ file, repoRel, base, raw }); continue; }
     const { data, content } = matter(raw);
     // Schema is exactly wiki/<topic>/<slug>.md (AGENTS.md) — a deeper nesting still walks and
     // parses, but `topic` (first dir component) and the true relative path diverge, so flag it
@@ -71,7 +73,7 @@ function collect() {
   const rawDocs = walk(RAW_DIR).map((file) => {
     const base = basename(file);
     const raw = readFileSync(file, 'utf8');
-    if (isReserved(base)) return { file, repoRel: rootRel(file), base, raw, reserved: true };
+    if (isReserved(base, CONFIG.reservedFiles)) return { file, repoRel: rootRel(file), base, raw, reserved: true };
     const { data } = matter(raw);
     return { file, repoRel: rootRel(file), data, reserved: false };
   });
@@ -122,22 +124,28 @@ function validate({ concepts, reserved, rawDocs }) {
 
   // wikilinks: within-wiki must resolve to an existing concept; anything else is malformed.
   const conceptIds = new Set(concepts.map((c) => c.key)); // "topic/slug"
-  const supersededByMap = new Map(
-    concepts.filter((c) => typeof c.data.superseded_by === 'string')
-      .map((c) => [c.key, c.data.superseded_by])
-  );
-  for (const c of concepts) {
-    const v = supersededByViolation({ value: c.data.superseded_by, key: c.key, conceptIds, supersededByMap });
-    if (v) problems.push(`${c.key} -> ${v}`);
+  // Archival checks only run when the configured status vocabulary has a `deprecated` state
+  // (lib/config.mjs sets archivalEnabled); a custom vocabulary without one has no archival
+  // lifecycle, so `superseded_by` is left to the repo's own conventions.
+  if (CONFIG.archivalEnabled) {
+    const supersededByMap = new Map(
+      concepts.filter((c) => typeof c.data.superseded_by === 'string')
+        .map((c) => [c.key, c.data.superseded_by])
+    );
+    for (const c of concepts) {
+      const v = supersededByViolation({ value: c.data.superseded_by, key: c.key, conceptIds, supersededByMap });
+      if (v) problems.push(`${c.key} -> ${v}`);
+    }
   }
   for (const c of concepts) {
-    for (const w of scanWikilinks(c.content)) {
+    for (const w of scanWikilinks(c.content, CONFIG)) {
       if (w.kind === 'malformed') {
         problems.push(`${c.key} -> malformed wikilink [[${w.target}]] (${w.reason})`);
-      } else {
+      } else if (w.kind === 'within') {
         const id = w.target.includes('/') ? w.target : `${c.topic}/${w.target}`;
         if (!conceptIds.has(id)) problems.push(`${c.key} -> [[${w.target}]] (no such page)`);
       }
+      // kind 'cross' (opt-in): tolerated as a masked link, never resolved — nothing to check.
     }
   }
   return problems;

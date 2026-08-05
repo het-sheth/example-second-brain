@@ -1,4 +1,5 @@
 site/
+build/
 .telemetry/
 node_modules/
 ingest/.venv/

@@ -100,3 +100,28 @@ test('extractWikilinks returns within-wiki targets only', () => {
     ['welcome', 't/s']
   );
 });
+
+// --- cross-wiki tolerance (opt-in via okf.allowCrossWikiLinks) ----------------
+
+test('parseWikilink classifies peer:topic/slug as cross only when opted in', () => {
+  assert.equal(parseWikilink('peer:topic/slug', 'L').kind, 'malformed');
+  const w = parseWikilink('peer:topic/slug', 'L', { allowCrossWikiLinks: true });
+  assert.deepEqual(w, { kind: 'cross', target: 'peer:topic/slug', label: 'L', peer: 'peer', ref: 'topic/slug' });
+});
+
+test('parseWikilink keeps bare-slug and peerless colon forms malformed when opted in', () => {
+  assert.equal(parseWikilink('peer:bareslug', null, { allowCrossWikiLinks: true }).kind, 'malformed');
+  assert.equal(parseWikilink(':topic/slug', null, { allowCrossWikiLinks: true }).kind, 'malformed');
+});
+
+test('extractWikilinks never returns cross targets (they resolve in a peer, not here)', () => {
+  assert.deepEqual(
+    extractWikilinks('a [[here]] and [[peer:t/s|L]]', { allowCrossWikiLinks: true }),
+    ['here']
+  );
+});
+
+test('isReserved honors a configured reservedFiles list', () => {
+  assert.equal(isReserved('log.md', ['index.md', 'log.md']), true);
+  assert.equal(isReserved('log.md'), false);
+});
