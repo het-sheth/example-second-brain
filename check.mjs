@@ -59,7 +59,7 @@ function collect() {
     const base = basename(file);
     const raw = readFileSync(file, 'utf8');
     const repoRel = rootRel(file);
-    if (isReserved(base) || isReservedPath(repoRel)) { reserved.push({ file, repoRel, base, raw }); continue; }
+    if (isReserved(base, CONFIG.reservedFiles) || isReservedPath(repoRel)) { reserved.push({ file, repoRel, base, raw }); continue; }
     const { data, content } = matter(raw);
     // Schema is exactly wiki/<topic>/<slug>.md (AGENTS.md) — a deeper nesting still walks and
     // parses, but `topic` (first dir component) and the true relative path diverge, so flag it
@@ -73,7 +73,7 @@ function collect() {
   const rawDocs = walk(RAW_DIR).map((file) => {
     const base = basename(file);
     const raw = readFileSync(file, 'utf8');
-    if (isReserved(base)) return { file, repoRel: rootRel(file), base, raw, reserved: true };
+    if (isReserved(base, CONFIG.reservedFiles)) return { file, repoRel: rootRel(file), base, raw, reserved: true };
     const { data } = matter(raw);
     return { file, repoRel: rootRel(file), data, reserved: false };
   });
@@ -138,13 +138,14 @@ function validate({ concepts, reserved, rawDocs }) {
     }
   }
   for (const c of concepts) {
-    for (const w of scanWikilinks(c.content)) {
+    for (const w of scanWikilinks(c.content, CONFIG)) {
       if (w.kind === 'malformed') {
         problems.push(`${c.key} -> malformed wikilink [[${w.target}]] (${w.reason})`);
-      } else {
+      } else if (w.kind === 'within') {
         const id = w.target.includes('/') ? w.target : `${c.topic}/${w.target}`;
         if (!conceptIds.has(id)) problems.push(`${c.key} -> [[${w.target}]] (no such page)`);
       }
+      // kind 'cross' (opt-in): tolerated as a masked link, never resolved — nothing to check.
     }
   }
   return problems;

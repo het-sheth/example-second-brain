@@ -136,6 +136,52 @@ test('check fails on a malformed wikilink (colon-bearing target — no federatio
   );
 });
 
+test('check fails on a full cross-wiki wikilink by default (allowCrossWikiLinks off)', () => {
+  expectCheckFails(
+    (dir) => writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:topic/slug]].'),
+    /malformed wikilink/
+  );
+});
+
+test('check tolerates [[peer:topic/slug]] when allowCrossWikiLinks is on', () => {
+  const dir = sandbox();
+  setOkf(dir, { allowCrossWikiLinks: true });
+  writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:topic/slug|Their page]].');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 0, `expected pass; stderr=${r.stderr}`);
+});
+
+test('check still rejects a bare-slug colon form even when allowCrossWikiLinks is on', () => {
+  const dir = sandbox();
+  setOkf(dir, { allowCrossWikiLinks: true });
+  writeConcept(dir, 'getting-started/hello', 'See [[peer-wiki:bareslug]].');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 1, `expected fail; stdout=${r.stdout}`);
+  assert.match(r.stderr, /peer and full topic\/slug required/);
+});
+
+// --- e2e: configurable reserved filenames ------------------------------------
+
+test('check exempts log.md when okf.reservedFiles adds it', () => {
+  const dir = sandbox();
+  // by default a frontmatter-free log.md is a concept missing `type` → fails
+  writeFileSync(join(dir, 'wiki/getting-started/log.md'), '# Log\n\n- started.\n');
+  const r1 = run(dir);
+  assert.equal(r1.status, 1, `expected default fail; stdout=${r1.stdout}`);
+  assert.match(r1.stderr, /missing required `type`/);
+  // with the key set, log.md is reserved: exempt from `type`, but must stay frontmatter-free
+  setOkf(dir, { reservedFiles: ['index.md', 'log.md'] });
+  const r2 = run(dir);
+  assert.equal(r2.status, 0, `expected pass; stderr=${r2.stderr}`);
+  writeFileSync(join(dir, 'wiki/getting-started/log.md'), '---\ntype: concept\n---\n\n# Log\n');
+  const r3 = run(dir);
+  clean(dir);
+  assert.equal(r3.status, 1, `expected frontmatter fail; stdout=${r3.stdout}`);
+  assert.match(r3.stderr, /must have no frontmatter/);
+});
+
 // --- e2e: frontmatter value + supersession violations, wired through check.mjs -------------
 // These are unit-tested in test/check-values.test.mjs and test/archival.test.mjs, but the
 // wiring from check.mjs into those helpers (topic/key computation, the supersededByMap it

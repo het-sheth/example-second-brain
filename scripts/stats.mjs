@@ -51,7 +51,7 @@ function gitAddDates() {
 
 function resolveOutLinks(content, topic, repoRel) {
   const keys = [];
-  for (const t of extractWikilinks(content)) keys.push(t.includes('/') ? t : `${topic}/${t}`);
+  for (const t of extractWikilinks(content, CONFIG)) keys.push(t.includes('/') ? t : `${topic}/${t}`);
   const fromDir = dirname(repoRel); // e.g. "wiki/tools"
   for (const href of localMdLinksIn(content)) {
     const target = resolveLinkTarget(fromDir, href); // -> "wiki/topic/slug.md" | null
