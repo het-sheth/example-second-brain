@@ -12,8 +12,10 @@ import {
   isLocalMd, resolveLinkTarget,
   scanWikilinks, frontmatterValueViolation, supersededByViolation,
 } from './lib/okf.mjs';
+import { loadOkfConfig } from './lib/config.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
+const CONFIG = loadOkfConfig(ROOT);
 const WIKI_DIR = join(ROOT, 'wiki');
 const RAW_DIR = join(ROOT, 'raw');
 
@@ -122,13 +124,18 @@ function validate({ concepts, reserved, rawDocs }) {
 
   // wikilinks: within-wiki must resolve to an existing concept; anything else is malformed.
   const conceptIds = new Set(concepts.map((c) => c.key)); // "topic/slug"
-  const supersededByMap = new Map(
-    concepts.filter((c) => typeof c.data.superseded_by === 'string')
-      .map((c) => [c.key, c.data.superseded_by])
-  );
-  for (const c of concepts) {
-    const v = supersededByViolation({ value: c.data.superseded_by, key: c.key, conceptIds, supersededByMap });
-    if (v) problems.push(`${c.key} -> ${v}`);
+  // Archival checks only run when the configured status vocabulary has a `deprecated` state
+  // (lib/config.mjs sets archivalEnabled); a custom vocabulary without one has no archival
+  // lifecycle, so `superseded_by` is left to the repo's own conventions.
+  if (CONFIG.archivalEnabled) {
+    const supersededByMap = new Map(
+      concepts.filter((c) => typeof c.data.superseded_by === 'string')
+        .map((c) => [c.key, c.data.superseded_by])
+    );
+    for (const c of concepts) {
+      const v = supersededByViolation({ value: c.data.superseded_by, key: c.key, conceptIds, supersededByMap });
+      if (v) problems.push(`${c.key} -> ${v}`);
+    }
   }
   for (const c of concepts) {
     for (const w of scanWikilinks(c.content)) {

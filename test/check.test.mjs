@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, cpSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, cpSync, writeFileSync, rmSync, mkdirSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -183,6 +183,37 @@ test('check fails on a two-page superseded_by cycle', () => {
     writeFileSync(join(dir, 'wiki/getting-started/b.md'),
       '---\ntype: concept\ntitle: B\ndescription: d\nstatus: deprecated\nsuperseded_by: getting-started/a\n---\n\nSuperseded by [[getting-started/a]].\n');
   }, /cycle/);
+});
+
+// --- e2e: configurable status vocabulary (package.json okf key) --------------
+
+// Merge an `okf` key into the sandbox's package.json.
+function setOkf(dir, okf) {
+  const pkgPath = join(dir, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  writeFileSync(pkgPath, JSON.stringify({ ...pkg, okf }, null, 2));
+}
+
+test('check skips archival checks when the vocabulary has no deprecated state', () => {
+  const dir = sandbox();
+  setOkf(dir, { statusValues: ['stub', 'learning', 'researched', 'solid'] });
+  // a dangling superseded_by that WOULD fail under the stock vocabulary
+  writeFileSync(join(dir, 'wiki/getting-started/hello.md'),
+    '---\ntype: concept\ntitle: W\ndescription: d\nstatus: solid\nsuperseded_by: gardening/does-not-exist\n---\n\nbody\n');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 0, `expected pass (archival skipped); stderr=${r.stderr}`);
+});
+
+test('check still enforces archival when deprecated is in a custom vocabulary', () => {
+  const dir = sandbox();
+  setOkf(dir, { statusValues: ['stub', 'solid', 'deprecated'] });
+  writeFileSync(join(dir, 'wiki/getting-started/hello.md'),
+    '---\ntype: concept\ntitle: W\ndescription: d\nstatus: deprecated\nsuperseded_by: gardening/does-not-exist\n---\n\nbody\n');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 1, `expected fail; stdout=${r.stdout}`);
+  assert.match(r.stderr, /no such concept/);
 });
 
 // --- e2e: nested topic paths (schema is wiki/<topic>/<slug>.md, one level only) -------------
