@@ -115,6 +115,31 @@ test('check fails when a reserved file has frontmatter', () => {
   ), /must have no frontmatter/);
 });
 
+// SPEC 12: the bundle-root index.md MAY declare okf_version, and is the one index.md where
+// frontmatter is permitted at all. Everything else about the reserved-file rule stays as it was.
+test('bundle-root index.md may declare only okf_version (SPEC 12)', () => {
+  const dir = sandbox();
+  writeFileSync(join(dir, 'wiki/index.md'), '---\nokf_version: "0.2"\n---\n\nIntro prose.\n');
+  const r = run(dir);
+  clean(dir);
+  assert.equal(r.status, 0, `expected pass; stdout=${r.stdout} stderr=${r.stderr}`);
+  assert.match(r.stdout, /check ok/);
+});
+
+test('bundle-root index.md rejects frontmatter keys other than okf_version', () => {
+  expectCheckFails((dir) => writeFileSync(
+    join(dir, 'wiki/index.md'),
+    '---\nokf_version: "0.2"\ntitle: "nope"\n---\n\nIntro.\n'
+  ), /only `okf_version`/);
+});
+
+test('a non-root index.md still rejects okf_version frontmatter', () => {
+  expectCheckFails((dir) => writeFileSync(
+    join(dir, 'wiki/getting-started/index.md'),
+    '---\nokf_version: "0.2"\n---\n\nIntro.\n'
+  ), /must have no frontmatter/);
+});
+
 test('check fails on an invalid concept type', () => {
   expectCheckFails((dir) => writeFileSync(
     join(dir, 'wiki/getting-started/hello.md'),
