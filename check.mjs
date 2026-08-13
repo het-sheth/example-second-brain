@@ -91,7 +91,16 @@ function validate({ concepts, reserved, rawDocs }) {
   // legitimately carry example frontmatter, and journal notes are freeform.
   for (const r of [...reserved, ...rawDocs.filter((d) => d.reserved)]) {
     if (isReservedPath(r.repoRel)) continue;
-    if (hasFrontmatter(r.raw)) problems.push(`${r.repoRel} -> reserved file (${r.base}) must have no frontmatter`);
+    if (!hasFrontmatter(r.raw)) continue;
+    // SPEC 12: the bundle-root index.md is the ONE place frontmatter is permitted, and only to
+    // declare okf_version. Every other index.md, and any other key here, stays rejected.
+    if (r.repoRel === 'wiki/index.md') {
+      const keys = Object.keys(matter(r.raw).data);
+      if (keys.length === 1 && keys[0] === 'okf_version') continue;
+      problems.push(`${r.repoRel} -> bundle-root index.md may declare only \`okf_version\``);
+      continue;
+    }
+    problems.push(`${r.repoRel} -> reserved file (${r.base}) must have no frontmatter`);
   }
   // nested topic paths (wiki/<topic>/<sub>/<slug>.md) are not supported by this schema
   for (const c of concepts) {
